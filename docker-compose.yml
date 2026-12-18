@@ -37,6 +37,7 @@ services:
       REDIS_URL: redis://redis:6379/0
       ALLOWED_CIDRS: ${ALLOWED_CIDRS:-192.0.2.0/24}
       MAX_SCAN_RATE: ${MAX_SCAN_RATE:-100}
+      SHODAN_API_KEY: ${SHODAN_API_KEY:-}
     ports:
       - "8000:8000"
     depends_on:
@@ -65,7 +66,7 @@ services:
         condition: service_healthy
     networks: [scanner-net]
 
-  # Optional ZMap worker. Start only for explicitly authorized target ranges.
+  # Optional ZMap worker: only for explicitly authorized target ranges.
   zmap-worker:
     profiles: ["scanner"]
     build: ./scanner

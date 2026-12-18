@@ -1,253 +1,159 @@
-# ZNetwork — Internet Service Scanner
+# ZNetwork — Internet Intelligence Search
 
-ZNetwork és una plataforma local per inventariar serveis de xarxa en rangs IP propis o amb autorització explícita. Aquesta primera versió combina ZMap, FastAPI, PostgreSQL, Redis i Grafana, i s'executa amb Docker Compose dins de WSL2 (Ubuntu 22.04) a Windows 11.
+ZNetwork és una plataforma local per cercar informació de serveis exposats a Internet i mantenir un índex propi de les observacions importades. La cerca global es fa a través de la API oficial de Shodan (dades que Shodan ja ha recollit), no enviant trànsit d'escaneig indiscriminat a totes les IP públiques.
 
-> **Ús responsable:** no utilitzis aquesta eina per escanejar rangs públics, tercers o Internet sencer sense autorització expressa. ZMap envia paquets reals a tots els hosts del rang seleccionat. Comença en un laboratori propi i amb un rang petit. Respecta les polítiques del proveïdor d'Internet, les xarxes de destí i la legislació aplicable.
+> **Ús responsable:** les cerques globals consulten el conjunt de dades del proveïdor i estan subjectes al seu pla, límits i termes d'ús. L'escaneig actiu amb ZMap continua limitat a xarxes pròpies o amb autorització explícita. No configuris `0.0.0.0/0` ni utilitzis el worker com a escàner indiscriminat d'Internet.
 
-## 1. Arquitectura
+## 1. Què incorpora aquesta versió
 
-| Servei | Funció | Accés |
-|---|---|---|
-| ZMap worker | Descobreix hosts que responen al port TCP seleccionat | Intern |
-| FastAPI | API per crear i consultar tasques d'escaneig | http://localhost:8000/docs |
-| PostgreSQL 16 | Desa escanejos i resultats | localhost:5432 (només loopback) |
-| Redis 7 | Servei auxiliar preparat per a futures cues | Intern |
-| Grafana 11 | Dashboard amb dades de PostgreSQL | http://localhost:3000 |
+- Cerca global de serveis mitjançant la API oficial de Shodan.
+- Consulta d'informació d'un host per IP.
+- Importació automàtica dels resultats consultats a PostgreSQL.
+- Índex local per cercar observacions ja importades per text, port i país.
+- Estadístiques d'hosts, serveis, proveïdors i ports més comuns.
+- API FastAPI amb documentació interactiva.
+- ZMap es manté com a eina separada per a escanejos autoritzats i petits rangs.
+- Grafana, PostgreSQL i Redis es mantenen al desplegament.
 
-El worker ZMap és opcional i està desactivat per defecte. El dashboard inclou panells bàsics per a escanejos, deteccions, IPs úniques, estats i últims treballs. Aquesta versió encara no incorpora ZGrab2 ni identifica banners, versions o tecnologies dels serveis: ZMap només comprova la resposta al port TCP indicat.
+Això et dona una base de cercador tipus Shodan, però les dades globals provenen de Shodan. No és encara un motor propi de crawling global ni una còpia de tota la base de dades de Shodan.
 
-## 2. Requisits previs
+## 2. Arquitectura
 
-- Windows 11 amb WSL2 habilitat.
-- Ubuntu 22.04 instal·lat a WSL2.
-- Docker Engine accessible des de la terminal d'Ubuntu.
-- Plugin Docker Compose v2 (`docker compose`).
-- Connexió a Internet per descarregar les imatges Docker.
+| Servei | Funció |
+|---|---|
+| FastAPI | API de cerca global, consulta d'IP i cerca local |
+| Shodan API | Font externa de dades globals |
+| PostgreSQL | Índex local d'hosts i serveis importats |
+| Redis | Preparat per a cues futures |
+| Grafana | Dashboards |
+| ZMap worker | Escanejos actius només en rangs autoritzats |
 
-Comprova-ho des d'Ubuntu:
+## 3. Requisits
+
+- Windows 11 + WSL2 Ubuntu 22.04.
+- Docker Engine o Docker Desktop amb integració WSL.
+- Docker Compose v2.
+- Clau d'API de Shodan: https://account.shodan.io/
+
+## 4. Instal·lació
 
 ```bash
-docker --version
-docker compose version
-docker info
-```
-
-Si Docker està instal·lat a Windows amb Docker Desktop, activa la integració WSL per a la distribució Ubuntu. Si utilitzes Docker Engine directament a WSL, assegura't que el servei Docker està en marxa.
-
-## 3. Descarregar el projecte
-
-Des de la terminal d'Ubuntu:
-
-```bash
-cd ~
 git clone https://github.com/maarccorresa/znetwork.git
 cd znetwork
-```
-
-Si no tens Git:
-
-```bash
-sudo apt update
-sudo apt install -y git
-```
-
-## 4. Configurar les variables d'entorn
-
-Crea el fitxer local `.env` a partir de la plantilla:
-
-```bash
 cp .env.example .env
 nano .env
 ```
 
-Canvia obligatòriament les contrasenyes:
+Configura les contrasenyes i la clau de Shodan:
 
 ```dotenv
 POSTGRES_DB=internet_scanner
 POSTGRES_USER=scanner
-POSTGRES_PASSWORD=posa_una_contrasenya_llarga_i_unica
-
+POSTGRES_PASSWORD=posa_una_contrasenya_llarga
 GRAFANA_USER=admin
-GRAFANA_PASSWORD=posa_una_altra_contrasenya_llarga
-
+GRAFANA_PASSWORD=posa_una_altra_contrasenya
+SHODAN_API_KEY=LA_TEVA_API_KEY
 ALLOWED_CIDRS=192.0.2.0/24
 MAX_SCAN_RATE=100
 ```
 
-- `POSTGRES_PASSWORD`: contrasenya de PostgreSQL.
-- `GRAFANA_PASSWORD`: contrasenya d'administració de Grafana.
-- `ALLOWED_CIDRS`: llista de xarxes autoritzades, separades per comes.
-- `MAX_SCAN_RATE`: límit màxim de paquets per segon acceptat per l'API i el worker.
+No pugis mai el fitxer `.env` a GitHub.
 
-El valor `192.0.2.0/24` és un rang reservat per a documentació (TEST-NET-1), no és una xarxa real per fer proves. Substitueix-lo per un rang del teu laboratori que controlis o tinguis autoritzat. No pugis mai el fitxer `.env` a GitHub: ja està inclòs al `.gitignore`.
-
-La primera versió limita els escanejos a xarxes `/24` o més petites (prefix `/24` fins a `/32`). Això evita que una petició accidental cobreixi rangs massa grans.
-
-## 5. Arrencar els serveis
-
-Des de la carpeta arrel del repositori:
+Arrenca els serveis:
 
 ```bash
 docker compose up -d --build
-```
-
-Comprova l'estat:
-
-```bash
 docker compose ps
 ```
 
-Consulta els logs:
+L'API crea automàticament la taula d'índex local quan arrenca.
+
+## 5. Utilitzar la cerca global
+
+Documentació interactiva: http://localhost:8000/docs
+
+Cerca a la base de dades global de Shodan:
 
 ```bash
-docker compose logs -f
+curl -G "http://localhost:8000/api/intel/search" \
+  --data-urlencode "q=nginx country:ES"
 ```
 
-Per veure només l'API:
+La resposta inclou el total de resultats de Shodan, la pàgina consultada i els serveis retornats. Les observacions es guarden a PostgreSQL perquè després les puguis consultar localment.
+
+Consulta un host concret:
 
 ```bash
-docker compose logs -f api
+curl http://localhost:8000/api/intel/hosts/8.8.8.8
 ```
 
-## 6. Obrir el dashboard i l'API
+## 6. Cercar dins del teu índex local
 
-- **Grafana:** http://localhost:3000
-  - Usuari: el valor de `GRAFANA_USER`.
-  - Contrasenya: el valor de `GRAFANA_PASSWORD`.
-  - Obre la carpeta **Internet Scanner** i el dashboard **ZNetwork · Overview**.
-- **Documentació de l'API:** http://localhost:8000/docs
-- **Comprovació de salut:** http://localhost:8000/health
-
-Grafana té configurada automàticament la connexió a PostgreSQL i carrega un dashboard inicial. Els panells mostraran zero fins que hi hagi dades.
-
-## 7. Verificar la instal·lació
-
-Comprova que l'API pot connectar-se a PostgreSQL:
+Cercar producte o banner:
 
 ```bash
-curl http://localhost:8000/health
+curl -G "http://localhost:8000/api/intel/index" \
+  --data-urlencode "q=nginx"
 ```
 
-Consulta les estadístiques:
+Filtrar per port i país:
 
 ```bash
-curl http://localhost:8000/api/stats
+curl "http://localhost:8000/api/intel/index?port=443&country=ES"
 ```
 
-Llista els escanejos:
+Estadístiques de l'índex:
 
 ```bash
-curl http://localhost:8000/api/scans
+curl http://localhost:8000/api/intel/stats
 ```
 
-## 8. Crear una tasca d'escaneig
+## 7. Endpoints disponibles
 
-L'API només accepta objectius inclosos a `ALLOWED_CIDRS`. La petició crea una tasca a PostgreSQL; no inicia el worker automàticament.
+| Mètode | Endpoint | Funció |
+|---|---|---|
+| GET | `/health` | Estat de l'API i connexió a DB |
+| GET | `/api/intel/search?q=...` | Cerca al dataset global de Shodan i importa resultats |
+| GET | `/api/intel/hosts/{ip}` | Consulta un host a Shodan i importa serveis |
+| GET | `/api/intel/index` | Cerca a l'índex local |
+| GET | `/api/intel/stats` | Estadístiques de l'índex local |
+| GET | `/api/scans` | Historial d'escanejos ZMap |
+| POST | `/api/scans` | Crea una tasca d'escaneig autoritzat |
+| GET | `/api/stats` | Estadístiques dels escanejos ZMap |
 
-Exemple de petició (substitueix el rang per un rang autoritzat configurat al `.env`):
+## 8. ZMap: escanejos actius autoritzats
 
-```bash
-curl -X POST http://localhost:8000/api/scans \
-  -H 'Content-Type: application/json' \
-  -d '{"target_cidr":"192.0.2.0/24","port":443,"packets_per_second":10}'
-```
+ZMap no s'utilitza per descobrir indiscriminadament totes les IP públiques. Continua restringit a xarxes configurades a `ALLOWED_CIDRS` i a prefixos /24 o més petits.
 
-Paràmetres:
-- `target_cidr`: xarxa que tens autorització per escanejar.
-- `port`: port TCP a comprovar (1–65535).
-- `packets_per_second`: velocitat sol·licitada, que no pot superar `MAX_SCAN_RATE`.
-
-Amb el CIDR de documentació per defecte, aquesta petició serveix només per verificar la validació i la creació de la tasca. No esperis trobar serveis reals.
-
-## 9. Activar el worker ZMap (només quan estigui autoritzat)
-
-Abans d'activar-lo:
-1. Configura `ALLOWED_CIDRS` amb un rang propi o amb autorització explícita.
-2. Comprova que el rang i el port són correctes.
-3. Mantén una velocitat baixa (`MAX_SCAN_RATE`) per a les primeres proves.
-4. Tingues en compte que el worker necessita accés a paquets raw.
-
-Construeix i inicia el worker:
+Per activar el worker en un laboratori o rang amb permís explícit:
 
 ```bash
 docker compose --profile scanner up -d --build zmap-worker
-```
-
-Comprova els logs:
-
-```bash
 docker compose logs -f zmap-worker
 ```
 
-El worker utilitza `network_mode: host` i les capacitats `NET_RAW` i `NET_ADMIN`. La disponibilitat del mode host i l'accés a raw sockets poden variar segons la versió i configuració de Docker/WSL2. PostgreSQL publica el port `5432` només a `127.0.0.1` del host perquè el worker en mode host hi pugui connectar. Si el worker no pot connectar-se a la base de dades o no pot obrir raw sockets, revisa els logs i la configuració de xarxa de Docker/WSL.
+La tasca es crea a través de `POST /api/scans`. No activis el worker si no tens autorització sobre el rang objectiu.
 
-Quan el worker està actiu, processa les tasques `queued` que hi ha a PostgreSQL i desa les IPs que responen al port seleccionat a `scan_results`.
+## 9. Grafana
 
-## 10. Aturar i reiniciar
+- URL: http://localhost:3000
+- Usuari i contrasenya: els configurats al fitxer `.env`.
 
-Aturar contenidors sense esborrar dades:
+Els dashboards existents continuen orientats als escanejos ZMap. La següent millora serà afegir panells per a l'índex global importat: serveis per port, països, productes i evolució temporal.
 
-```bash
-docker compose down
-```
+## 10. Notes importants
 
-Tornar a arrencar:
+- La cerca global depèn de la subscripció i dels crèdits/límits de la teva API de Shodan.
+- ZNetwork no descarrega automàticament tota la base de dades de Shodan; consulta i indexa els resultats que demanes.
+- Les observacions locals són una còpia de les dades retornades per l'API en el moment de la consulta.
+- L'API no té autenticació d'usuari. Mantén-la en local i no l'exposis directament a Internet.
+- Si canvies `database/init.sql`, les bases de dades ja inicialitzades no tornen a executar aquest fitxer. La nova taula d'intel·ligència es crea també automàticament en iniciar l'API.
 
-```bash
-docker compose up -d
-```
+## 11. Properes millores
 
-Actualitzar imatges i reconstruir:
-
-```bash
-docker compose pull
-docker compose up -d --build
-```
-
-Eliminar també les dades persistents (acció irreversible):
-
-```bash
-docker compose down -v
-```
-
-Aquesta última ordre elimina els volums de PostgreSQL, Redis i Grafana.
-
-## 11. Estructura del repositori
-
-```text
-znetwork/
-├── docker-compose.yml
-├── .env.example
-├── .gitignore
-├── README.md
-├── backend/
-│   ├── Dockerfile
-│   ├── requirements.txt
-│   └── app/
-│       └── main.py
-├── database/
-│   └── init.sql
-├── scanner/
-│   ├── Dockerfile
-│   └── worker.py
-└── grafana/
-    ├── dashboards/
-    │   └── overview.json
-    └── provisioning/
-        ├── dashboards/
-        │   └── provider.yml
-        └── datasources/
-            └── postgres.yml
-```
-
-## 12. Limitacions conegudes i següents passos
-
-Aquesta és la base inicial del projecte, no un Shodan complet.
-
-- ZMap descobreix respostes TCP al port seleccionat; no fa inventari de tots els ports automàticament.
-- ZGrab2 encara no està integrat. Per tant, no hi ha banners, certificats TLS ni identificació de versions.
-- Redis està preparat al desplegament però encara no participa en el processament de tasques.
-- L'API no té autenticació; mantén-la en un entorn local i no l'exposis a Internet.
-- El dashboard és inicial i es pot ampliar amb filtres, detalls d'IP, ports més comuns i evolució temporal.
-
-Pròximes millores: integrar ZGrab2 per enriquir els serveis detectats, afegir autenticació a l'API, gestionar millor les cues i ampliar els panells de Grafana.
+- Integració d'altres proveïdors de dades globals, com Censys.
+- Pàgina web de cerca amb filtres i fitxes de cada host.
+- Històric de canvis per host i servei.
+- Importació programada de dades, respectant els permisos i límits de cada proveïdor.
+- Autenticació, rols i protecció de l'API.
+- Dashboards de Grafana específics per a intel·ligència global.
